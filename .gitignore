@@ -1,0 +1,35 @@
+# Secrets and environment
+.env
+.env.*
+*.env
+*.pem
+*.key
+
+# Python
+backend/.venv/
+backend/venv/
+backend/__pycache__/
+**/__pycache__/
+*.pyc
+*.pyo
+
+# Node / build
+node_modules/
+dist/
+*.log
+
+# Local database (contains test/session data)
+backend/sevasakhi.db
+backend/*.db
+backend/*.sqlite
+backend/*.sqlite3
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Temp
+tmp_inspect.py
+inspect_db.py

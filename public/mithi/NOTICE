@@ -1,0 +1,14 @@
+Mithi Tiny model and browser inference code
+Copyright Oomni
+Licensed under Apache License 2.0. See LICENSE.
+Model: https://huggingface.co/Oomni/mithi-tiny
+Browser demo source: https://huggingface.co/spaces/Oomni/mithi-tiny-demo
+
+Third-party components included with the browser demo:
+- eSpeak-NG browser runtime and data are licensed under GPL-3.0.
+  See vendor/espeak/COPYING.
+- ONNX Runtime Web 1.20.1 is licensed under MIT.
+  See vendor/ort/LICENSE.
+
+The model and audio generation run locally in the browser. Model/runtime
+assets are fetched from their upstream repositories when first needed.
