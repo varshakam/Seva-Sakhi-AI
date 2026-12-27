@@ -12,7 +12,6 @@ import json
 from database import init_db, connect
 from knowledge_base import SCHEMES, DOCUMENTS
 from agents import AgentOrchestrator
-from kannada_tts import KannadaTtsUnavailable, synthesize_kannada
 
 init_db()
 app = FastAPI(title="SevaSakhi AI")
@@ -300,30 +299,6 @@ def health():
     }
     con.close()
     return {"status": "ok", "database": "ok", "verified_schemes": len(SCHEMES), "records": counts}
-
-@app.post("/api/speech/kannada")
-def kannada_speech(req: KannadaSpeechRequest, response: Response):
-    text = req.text.strip()
-    if not text:
-        raise HTTPException(status_code=422, detail="Text is required")
-    if len(text.encode("utf-8")) > MAX_KANNADA_TEXT_BYTES:
-        raise HTTPException(status_code=413, detail="Kannada speech text is too long")
-    try:
-        audio_chunks, cached, voice_name = synthesize_kannada(text, req.session_id)
-    except KannadaTtsUnavailable as exc:
-        logger.warning("Kannada cloud speech unavailable (%s)", type(exc).__name__)
-        raise HTTPException(
-            status_code=503,
-            detail="Kannada cloud speech is unavailable. Please try again later.",
-        ) from exc
-    response.headers["Cache-Control"] = "private, no-store"
-    return {
-        "language": "kn-IN",
-        "voice": voice_name,
-        "content_type": "audio/mpeg",
-        "audio_chunks": [base64.b64encode(chunk).decode("ascii") for chunk in audio_chunks],
-        "cached": cached,
-    }
 
 @app.get("/api/sessions")
 def sessions(limit: int = 20):

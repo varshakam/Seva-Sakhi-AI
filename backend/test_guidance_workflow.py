@@ -7,12 +7,9 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
-from google.auth.exceptions import DefaultCredentialsError, TransportError
 
 import database
-import kannada_tts
 import main
-from kannada_tts import KannadaTtsUnavailable, split_text, synthesize_kannada
 from knowledge_base import DOCUMENTS, SCHEMES
 
 
@@ -206,120 +203,6 @@ class GuidanceWorkflowTests(unittest.TestCase):
 class KannadaSpeechTests(unittest.TestCase):
     def tearDown(self):
         kannada_tts.clear_audio_cache()
-
-    def test_long_kannada_text_is_split_without_losing_punctuation_or_text(self):
-        text = " ".join(["ಇದು ಮೊದಲ ಸೂಚನೆ. ಇದು ಮುಂದಿನ ಸೂಚನೆ।"] * 400)
-        chunks = split_text(text)
-        self.assertGreater(len(chunks), 1)
-        self.assertEqual("".join(chunks), text)
-        self.assertTrue(all(len(chunk.encode("utf-8")) <= kannada_tts.MAX_CHUNK_BYTES for chunk in chunks))
-        self.assertEqual("".join(chunks).count("."), text.count("."))
-        self.assertEqual("".join(chunks).count("।"), text.count("।"))
-
-    def test_cloud_voice_and_session_cache_use_mocked_google_client(self):
-        kannada_tts.clear_audio_cache()
-        session_id = 9_821_006
-        text = "ನಮಸ್ಕಾರ. ದಯವಿಟ್ಟು ಈ ಸೂಚನೆ ಕೇಳಿ।"
-        with patch.dict(os.environ, {"GOOGLE_TTS_KN_VOICE": "kn-IN-Wavenet-A"}):
-            with patch.object(kannada_tts.texttospeech, "TextToSpeechClient") as client_factory:
-                client = client_factory.return_value
-                client.synthesize_speech.return_value = SimpleNamespace(audio_content=b"mock-mp3")
-
-                first, was_cached, voice = synthesize_kannada(text, session_id)
-                second, replayed_cached, _ = synthesize_kannada(text, session_id)
-                isolated, other_session_cached, _ = synthesize_kannada(text, session_id + 1)
-
-                self.assertEqual(first, (b"mock-mp3",))
-                self.assertFalse(was_cached)
-                self.assertTrue(replayed_cached)
-                self.assertEqual(second, first)
-                self.assertEqual(isolated, first)
-                self.assertFalse(other_session_cached)
-                self.assertEqual(voice, "kn-IN-Wavenet-A")
-                self.assertEqual(client.synthesize_speech.call_count, 2)
-                call = client.synthesize_speech.call_args
-                self.assertEqual(call.kwargs["voice"].language_code, "kn-IN")
-                self.assertEqual(call.kwargs["voice"].name, "kn-IN-Wavenet-A")
-                self.assertEqual(call.kwargs["audio_config"].speaking_rate, 0.82)
-
-    def test_long_text_is_sent_to_google_in_all_punctuation_preserving_chunks(self):
-        text = " ".join(["ನಮಸ್ಕಾರ. ಮುಂದಿನ ಹಂತವನ್ನು ಓದಿ।"] * 400)
-        expected_chunks = split_text(text)
-        with patch.dict(os.environ, {"GOOGLE_TTS_KN_VOICE": "kn-IN-Wavenet-A"}):
-            with patch.object(kannada_tts.texttospeech, "TextToSpeechClient") as client_factory:
-                client = client_factory.return_value
-                client.synthesize_speech.return_value = SimpleNamespace(audio_content=b"mock-mp3")
-
-                audio_chunks, cached, _ = synthesize_kannada(text, None)
-
-        sent_chunks = [
-            call.kwargs["input"].text
-            for call in client.synthesize_speech.call_args_list
-        ]
-        self.assertEqual(len(sent_chunks), len(expected_chunks))
-        self.assertEqual("".join(sent_chunks), text)
-        self.assertEqual(len(audio_chunks), len(expected_chunks))
-        self.assertFalse(cached)
-        self.assertTrue(all(len(chunk.encode("utf-8")) <= kannada_tts.MAX_CHUNK_BYTES for chunk in sent_chunks))
-
-    def test_unrelated_voice_and_missing_credentials_are_reported(self):
-        with patch.dict(os.environ, {"GOOGLE_TTS_KN_VOICE": "en-IN-Wavenet-D"}):
-            with self.assertRaises(KannadaTtsUnavailable):
-                synthesize_kannada("ನಮಸ್ಕಾರ", None)
-
-        with patch.dict(os.environ, {"GOOGLE_TTS_KN_VOICE": "kn-IN-Wavenet-A"}):
-            with patch.object(
-                kannada_tts.texttospeech,
-                "TextToSpeechClient",
-                side_effect=DefaultCredentialsError("credentials unavailable"),
-            ):
-                with self.assertRaises(KannadaTtsUnavailable):
-                    synthesize_kannada("ನಮಸ್ಕಾರ", None)
-
-            with patch.object(
-                kannada_tts.texttospeech,
-                "TextToSpeechClient",
-                side_effect=TransportError("network unavailable"),
-            ):
-                with self.assertRaises(KannadaTtsUnavailable):
-                    synthesize_kannada("ನಮಸ್ಕಾರ", None)
-
-    def test_speech_endpoint_returns_playable_chunk_payload_and_reports_provider_failure(self):
-        client = TestClient(main.app)
-        session_id = 9_821_007
-        with patch.object(
-            main,
-            "synthesize_kannada",
-            return_value=((b"first-mp3", b"second-mp3"), False, "kn-IN-Wavenet-A"),
-        ) as synthesize:
-            response = client.post("/api/speech/kannada", json={
-                "text": "ನಮಸ್ಕಾರ.",
-                "session_id": session_id,
-            })
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.headers["cache-control"], "private, no-store")
-        payload = response.json()
-        self.assertEqual(payload["language"], "kn-IN")
-        self.assertEqual(payload["voice"], "kn-IN-Wavenet-A")
-        self.assertEqual(payload["content_type"], "audio/mpeg")
-        self.assertEqual(
-            payload["audio_chunks"],
-            [base64.b64encode(b"first-mp3").decode("ascii"), base64.b64encode(b"second-mp3").decode("ascii")],
-        )
-        synthesize.assert_called_once_with("ನಮಸ್ಕಾರ.", session_id)
-
-        with patch.object(main, "synthesize_kannada", side_effect=KannadaTtsUnavailable):
-            unavailable = client.post("/api/speech/kannada", json={"text": "ನಮಸ್ಕಾರ."})
-        self.assertEqual(unavailable.status_code, 503)
-        self.assertIn("Kannada cloud speech is unavailable", unavailable.json()["detail"])
-
-    def test_speech_endpoint_rejects_text_over_google_request_limit(self):
-        response = TestClient(main.app).post(
-            "/api/speech/kannada",
-            json={"text": "ಕ" * 17_000},
-        )
-        self.assertEqual(response.status_code, 413)
-
 
 if __name__ == "__main__":
     unittest.main()
